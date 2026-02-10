@@ -1,6 +1,7 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import cors from 'cors';
+import bodyParser from 'body-parser';
 import twilio from 'twilio';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -13,30 +14,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 5000;
 
 // --- MIDDLEWARE ---
 app.use(cors());
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(bodyParser.json({ limit: '50mb' }));
+app.use(bodyParser.urlencoded({ limit: '50mb', extended: true }));
 
 // --- MONGODB CONNECTION ---
 const MONGODB_URI = process.env.MONGODB_URI;
 
-if (!MONGODB_URI) {
-  console.error('❌ MONGODB_URI is missing');
-  process.exit(1);
-}
-
 mongoose
   .connect(MONGODB_URI)
   .then(() => console.log('✅ Nexverra Master DB: Linked'))
-  .catch(err => {
-    console.error('❌ DB Link Failure:', err);
-    process.exit(1);
-  });
+  .catch(err => console.error('❌ DB Link Failure:', err));
 
-// --- SCHEMA ---
+// --- SCHEMAS ---
 const MessageSchema = new mongoose.Schema(
   {
     senderName: String,
@@ -50,9 +43,9 @@ const MessageSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: ['unread', 'read', 'resolved'],
-      default: 'unread'
+      default: 'unread',
     },
-    userId: String
+    userId: String,
   },
   { versionKey: false }
 );
@@ -64,42 +57,30 @@ const {
   TWILIO_SID,
   TWILIO_AUTH_TOKEN,
   TWILIO_SENDER,
-  ADMIN_PHONE
+  ADMIN_PHONE,
 } = process.env;
 
-let twilioClient = null;
-
-if (TWILIO_SID && TWILIO_AUTH_TOKEN) {
-  twilioClient = twilio(TWILIO_SID, TWILIO_AUTH_TOKEN);
-  console.log('✅ Twilio client initialized');
-} else {
-  console.warn('⚠️ Twilio credentials missing — SMS disabled');
-}
+const twilioClient = twilio(TWILIO_SID, TWILIO_AUTH_TOKEN);
 
 // --- FUNCTION TO SEND SMS ---
 const dispatchTwilioSMS = async (payload) => {
-  if (!twilioClient) {
-    return { success: false, error: 'Twilio not configured' };
-  }
-
   const {
     senderName,
     senderEmail,
     senderPhone,
     subject,
     items,
-    body: messageBody
+    body: messageBody,
   } = payload;
 
   const formattedItemsList =
-    Array.isArray(items) && items.length
+    Array.isArray(items) && items.length > 0
       ? items.map(item => item.title).join(', ')
       : 'None';
 
-  const smsBody = `📩 New Nexverra Order
+  const body = `📩 New Nexverra Order!
 From: ${senderName}
-📧 ${senderEmail || 'N/A'}
-📞 ${senderPhone || 'N/A'}
+📧 ${senderEmail || 'N/A'} | 📞 ${senderPhone}
 Subject: ${subject}
 Items: ${formattedItemsList}
 Message: ${messageBody}`;
@@ -108,13 +89,13 @@ Message: ${messageBody}`;
     await twilioClient.messages.create({
       from: TWILIO_SENDER,
       to: ADMIN_PHONE,
-      body: smsBody
+      body,
     });
 
     console.log('✅ SMS DISPATCHED');
     return { success: true };
   } catch (err) {
-    console.error('❌ SMS FAILED:', err);
+    console.error('❌ SMS FAILED:', err.message);
     return { success: false, error: err.message };
   }
 };
@@ -130,7 +111,7 @@ app.post('/api/messages', async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Lead captured in Nexverra Database',
-      sms: smsStatus
+      sms: smsStatus,
     });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -146,13 +127,14 @@ app.get('/api/messages', async (req, res) => {
   }
 });
 
+
 // ===============================
 // ✅ SERVE FRONTEND FROM DIST
 // ===============================
 const distPath = path.join(__dirname, 'dist');
 app.use(express.static(distPath));
 
-// React Router safe fallback (Node 22)
+// ✅ SAFE React Router fallback (Node 22 compatible)
 app.get(/^(?!\/api).*/, (req, res) => {
   res.sendFile(path.join(distPath, 'index.html'));
 });
